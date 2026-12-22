@@ -1,5 +1,5 @@
 const SHEET_URL =
-  "https://docs.google.com/spreadsheets/d/e/2PACX-1vREoOJcRvBQYqDlGB236JdFGax7LNag1b_GaHyMwzFxUC2BTa8C6xdc7S_SH4UvTyuzimjsYAJBg1K7/pub?output=csv";
+  "https://docs.google.com/spreadsheets/d/e/2PACX-1vQnmXEQGCyDF8BD__tUguRNrREUfv3O59-Q58oJnmDJru1nO0LfSnftLp-RA9aoAIY397EA3WFCOISE/pub?gid=0&single=true&output=csv";
 
 // Leaderboard configuration for December 2026 (fresh start from today's POTD)
 const LEADERBOARD_MONTH = "December 2026";
