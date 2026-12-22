@@ -1,0 +1,31 @@
+name: Sync Leaderboard CSV
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch latest CSV from Google Sheet
+        run: |
+          curl -fsSL "https://docs.google.com/spreadsheets/d/e/2PACX-1vQnmXEQGCyDF8BD__tUguRNrREUfv3O59-Q58oJnmDJru1nO0LfSnftLp-RA9aoAIY397EA3WFCOISE/pub?gid=0&single=true&output=csv&t=$(date +%s)" | tr -d '\r' > leaderboard.csv
+          echo "" >> leaderboard.csv
+          awk 'NF' leaderboard.csv > leaderboard.tmp && mv leaderboard.tmp leaderboard.csv
+      - name: Commit and push if changed
+        run: |
+          if git diff --quiet leaderboard.csv; then
+            echo "No new entries."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add leaderboard.csv
+          git commit -m "Auto-sync leaderboard.csv from Google Sheet"
+          git push
