@@ -26,10 +26,41 @@ function escapeHTML(str) {
     .replace(/'/g, "&#039;");
 }
 
-// Parse Google Forms timestamp (MM/DD/YYYY default; DD/MM/YYYY fallback if day > 12)
-function parseTimestamp(raw) {
+function getISTDateParts(date) {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+  }).formatToParts(date);
+  return {
+    year: Number(parts.find(p => p.type === "year").value),
+    month: Number(parts.find(p => p.type === "month").value),
+    day: Number(parts.find(p => p.type === "day").value),
+  };
+}
+
+// Parse Google Forms/Sheets timestamp:
+// - Standard date+time (MM/DD/YYYY default; DD/MM/YYYY fallback if day > 12)
+// - Time-only (H:MM[:SS] [AM/PM]) inherits the previous row's date in IST (or START_DATE)
+function parseTimestamp(raw, fallbackDate = START_DATE) {
   const value = (raw || "").trim();
   if (!value) return new Date(NaN);
+
+  const timeOnlyMatch = value.match(
+    /^(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*(am|pm))?$/i
+  );
+  if (timeOnlyMatch) {
+    let hour = Number(timeOnlyMatch[1]);
+    const minute = Number(timeOnlyMatch[2]);
+    const second = Number(timeOnlyMatch[3] || "0");
+    const meridiem = timeOnlyMatch[4]?.toLowerCase();
+    if (meridiem === "pm" && hour < 12) hour += 12;
+    if (meridiem === "am" && hour === 12) hour = 0;
+
+    const { year, month, day } = getISTDateParts(fallbackDate);
+    return new Date(Date.UTC(year, month - 1, day, hour, minute, second) - 5.5 * 3600 * 1000);
+  }
 
   const direct = new Date(value);
   if (!isNaN(direct)) return direct;
@@ -117,14 +148,17 @@ async function fetchLeaderboard() {
       throw new Error("Missing required columns (Timestamp, Name, Score)");
     }
 
+    let lastValidDate = START_DATE;
     const rawData = rows
       .map(r => {
         const cleanName = (r[nameIndex] || "").replace(/\s+/g, " ").trim();
+        const timestamp = parseTimestamp(r[tsIndex], lastValidDate);
+        if (!isNaN(timestamp)) lastValidDate = timestamp;
         return {
           name: cleanName,
           key: cleanName.toLowerCase(),
           score: parseFloat(r[scoreIndex]) || 0,
-          timestamp: parseTimestamp(r[tsIndex]),
+          timestamp,
         };
       })
       .filter(
