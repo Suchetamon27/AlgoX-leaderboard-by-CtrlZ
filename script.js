@@ -1,10 +1,58 @@
 const SHEET_URL =
   "https://docs.google.com/spreadsheets/d/e/2PACX-1vREoOJcRvBQYqDlGB236JdFGax7LNag1b_GaHyMwzFxUC2BTa8C6xdc7S_SH4UvTyuzimjsYAJBg1K7/pub?output=csv";
 
+// Leaderboard configuration for December 2026 (fresh start from today's POTD)
+const LEADERBOARD_MONTH = "December 2026";
+const START_DATE = new Date("2026-12-22T00:00:00+05:30");
+const END_DATE = new Date("2026-12-31T23:59:59.999+05:30");
+const REFRESH_INTERVAL_MS = 30000;
+
 const leaderboard = document.getElementById("leaderboard");
 const lastUpdatedEl = document.getElementById("lastUpdated");
+const monthDisplay = document.getElementById("monthDisplay");
 
-// ✅ Minimal CSV parser that handles quoted fields and commas inside text
+if (monthDisplay) {
+  monthDisplay.textContent = LEADERBOARD_MONTH;
+}
+
+let isFetching = false;
+
+function escapeHTML(str) {
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#039;");
+}
+
+// Parse Google Forms timestamp (MM/DD/YYYY default; DD/MM/YYYY fallback if day > 12)
+function parseTimestamp(raw) {
+  const value = (raw || "").trim();
+  if (!value) return new Date(NaN);
+
+  const direct = new Date(value);
+  if (!isNaN(direct)) return direct;
+
+  const dmyMatch = value.match(
+    /^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?$/
+  );
+  if (dmyMatch) {
+    const [, day, month, year, hour = "0", minute = "0", second = "0"] = dmyMatch;
+    return new Date(
+      Number(year),
+      Number(month) - 1,
+      Number(day),
+      Number(hour),
+      Number(minute),
+      Number(second)
+    );
+  }
+
+  return new Date(NaN);
+}
+
+// ✅ Minimal CSV parser that handles quoted fields, commas, and CRLF/LF newlines
 function parseCSV(text) {
   const rows = [];
   let currentRow = [];
@@ -23,7 +71,8 @@ function parseCSV(text) {
     } else if (char === "," && !insideQuotes) {
       currentRow.push(currentCell);
       currentCell = "";
-    } else if (char === "\n" && !insideQuotes) {
+    } else if ((char === "\r" || char === "\n") && !insideQuotes) {
+      if (char === "\r" && nextChar === "\n") i++;
       currentRow.push(currentCell);
       rows.push(currentRow);
       currentRow = [];
@@ -32,17 +81,32 @@ function parseCSV(text) {
       currentCell += char;
     }
   }
-  if (currentCell || currentRow.length) currentRow.push(currentCell);
-  if (currentRow.length) rows.push(currentRow);
-  return rows;
+  if (currentCell || currentRow.length) {
+    currentRow.push(currentCell);
+    rows.push(currentRow);
+  }
+  return rows.filter(row => row.some(cell => cell.trim() !== ""));
 }
 
 async function fetchLeaderboard() {
+  if (isFetching) return;
+  isFetching = true;
+
   try {
-    const res = await fetch(SHEET_URL + "&t=" + Date.now()); // prevent caching
+    const separator = SHEET_URL.includes("?") ? "&" : "?";
+    const res = await fetch(`${SHEET_URL}${separator}t=${Date.now()}`, {
+      cache: "no-store",
+    });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status} while fetching leaderboard CSV`);
+    }
     const text = await res.text();
 
     const rows = parseCSV(text);
+    if (rows.length === 0) {
+      throw new Error("CSV file is empty (missing header row)");
+    }
+
     const headers = rows.shift().map(h => h.trim());
 
     const tsIndex = headers.findIndex(h => h.toLowerCase().includes("timestamp"));
@@ -54,24 +118,34 @@ async function fetchLeaderboard() {
     }
 
     const rawData = rows
-      .map(r => ({
-        name: r[nameIndex]?.trim(),
-        score: parseFloat(r[scoreIndex]) || 0,
-        timestamp: new Date(r[tsIndex]),
-      }))
-      .filter(e => e.name && !isNaN(e.timestamp));
+      .map(r => {
+        const cleanName = (r[nameIndex] || "").replace(/\s+/g, " ").trim();
+        return {
+          name: cleanName,
+          key: cleanName.toLowerCase(),
+          score: parseFloat(r[scoreIndex]) || 0,
+          timestamp: parseTimestamp(r[tsIndex]),
+        };
+      })
+      .filter(
+        e =>
+          e.name &&
+          !isNaN(e.timestamp) &&
+          e.timestamp >= START_DATE &&
+          e.timestamp <= END_DATE
+      );
 
-    // Aggregate scores by name
+    // Aggregate scores by normalized name
     const playerMap = new Map();
-    for (let entry of rawData) {
-      if (!playerMap.has(entry.name)) {
-        playerMap.set(entry.name, {
+    for (const entry of rawData) {
+      if (!playerMap.has(entry.key)) {
+        playerMap.set(entry.key, {
           name: entry.name,
           totalScore: entry.score,
           lastTime: entry.timestamp,
         });
       } else {
-        const existing = playerMap.get(entry.name);
+        const existing = playerMap.get(entry.key);
         existing.totalScore += entry.score;
         if (entry.timestamp > existing.lastTime) existing.lastTime = entry.timestamp;
       }
@@ -86,23 +160,28 @@ async function fetchLeaderboard() {
     });
 
     // Render leaderboard
-    leaderboard.innerHTML = data.map((entry, index) => {
-      const formattedTime = entry.lastTime.toLocaleString("en-IN", {
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-        day: "2-digit",
-        month: "short",
-      });
-      return `
-        <div class="entry ${index === 0 ? "top1" : index === 1 ? "top2" : index === 2 ? "top3" : ""}">
-          <span class="rank">${index + 1}.</span>
-          <span class="name">${entry.name}</span>
-          <span class="score">${entry.totalScore}</span>
-          <span class="time">${formattedTime}</span>
-        </div>
-      `;
-    }).join("");
+    if (data.length === 0) {
+      leaderboard.innerHTML = `<p style="color:#aaa;margin:10px 0;">No submissions yet for ${escapeHTML(LEADERBOARD_MONTH)}. Waiting for today's POTD...</p>`;
+    } else {
+      leaderboard.innerHTML = data.map((entry, index) => {
+        const formattedTime = entry.lastTime.toLocaleString("en-IN", {
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+          day: "2-digit",
+          month: "short",
+          timeZone: "Asia/Kolkata",
+        });
+        return `
+          <div class="entry ${index === 0 ? "top1" : index === 1 ? "top2" : index === 2 ? "top3" : ""}">
+            <span class="rank">${index + 1}.</span>
+            <span class="name">${escapeHTML(entry.name)}</span>
+            <span class="score">${entry.totalScore}</span>
+            <span class="time">${formattedTime}</span>
+          </div>
+        `;
+      }).join("");
+    }
 
     // Last updated
     const now = new Date();
@@ -115,6 +194,7 @@ async function fetchLeaderboard() {
           second: "2-digit",
           day: "2-digit",
           month: "short",
+          timeZone: "Asia/Kolkata",
         });
     }
   } catch (err) {
@@ -122,16 +202,12 @@ async function fetchLeaderboard() {
     leaderboard.innerHTML = "<p style='color:red'>⚠️ Failed to load leaderboard.</p>";
     if (lastUpdatedEl) {
       lastUpdatedEl.textContent =
-        "⚠️ Failed to update at " + new Date().toLocaleTimeString();
+        "⚠️ Failed to update at " + new Date().toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata" });
     }
+  } finally {
+    isFetching = false;
   }
 }
 
 fetchLeaderboard();
-setInterval(fetchLeaderboard, 30000);
-
-// Display current month and year
-const monthDisplay = document.getElementById("monthDisplay");
-const now = new Date();
-const options = { month: 'long', year: 'numeric' };
-monthDisplay.textContent = now.toLocaleDateString('en-US', options);
+setInterval(fetchLeaderboard, REFRESH_INTERVAL_MS);
