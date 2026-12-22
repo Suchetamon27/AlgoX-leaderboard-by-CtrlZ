@@ -1,18 +1,25 @@
 const SHEET_URL =
   "https://docs.google.com/spreadsheets/d/e/2PACX-1vQnmXEQGCyDF8BD__tUguRNrREUfv3O59-Q58oJnmDJru1nO0LfSnftLp-RA9aoAIY397EA3WFCOISE/pub?gid=0&single=true&output=csv";
 
-// Leaderboard configuration for December 2026 (fresh start from today's POTD)
-const LEADERBOARD_MONTH = "December 2026";
+// Leaderboard configuration (fresh start from Dec 22, 2026; auto-resets monthly in IST)
 const START_DATE = new Date("2026-12-22T00:00:00+05:30");
-const END_DATE = new Date("2026-12-31T23:59:59.999+05:30");
-const REFRESH_INTERVAL_MS = 30000;
+const REFRESH_INTERVAL_MS = 15000;
 
 const leaderboard = document.getElementById("leaderboard");
 const lastUpdatedEl = document.getElementById("lastUpdated");
 const monthDisplay = document.getElementById("monthDisplay");
 
-if (monthDisplay) {
-  monthDisplay.textContent = LEADERBOARD_MONTH;
+function getActiveWindow(now = new Date()) {
+  const { year, month } = getISTDateParts(now);
+  const monthStart = new Date(Date.UTC(year, month - 1, 1, 0, 0, 0) - 5.5 * 3600 * 1000);
+  const monthEnd = new Date(Date.UTC(year, month, 1, 0, 0, 0) - 5.5 * 3600 * 1000 - 1);
+  const start = monthStart < START_DATE ? START_DATE : monthStart;
+  const label = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Asia/Kolkata",
+    month: "long",
+    year: "numeric",
+  }).format(now);
+  return { start, end: monthEnd, label };
 }
 
 let isFetching = false;
@@ -123,6 +130,11 @@ async function fetchLeaderboard() {
   if (isFetching) return;
   isFetching = true;
 
+  const { start, end, label } = getActiveWindow();
+  if (monthDisplay) {
+    monthDisplay.textContent = label;
+  }
+
   try {
     const separator = SHEET_URL.includes("?") ? "&" : "?";
     const res = await fetch(`${SHEET_URL}${separator}t=${Date.now()}`, {
@@ -148,7 +160,7 @@ async function fetchLeaderboard() {
       throw new Error("Missing required columns (Timestamp, Name, Score)");
     }
 
-    let lastValidDate = START_DATE;
+    let lastValidDate = start;
     const rawData = rows
       .map(r => {
         const cleanName = (r[nameIndex] || "").replace(/\s+/g, " ").trim();
@@ -165,8 +177,8 @@ async function fetchLeaderboard() {
         e =>
           e.name &&
           !isNaN(e.timestamp) &&
-          e.timestamp >= START_DATE &&
-          e.timestamp <= END_DATE
+          e.timestamp >= start &&
+          e.timestamp <= end
       );
 
     // Aggregate scores by normalized name
@@ -195,7 +207,7 @@ async function fetchLeaderboard() {
 
     // Render leaderboard
     if (data.length === 0) {
-      leaderboard.innerHTML = `<p style="color:#aaa;margin:10px 0;">No submissions yet for ${escapeHTML(LEADERBOARD_MONTH)}. Waiting for today's POTD...</p>`;
+      leaderboard.innerHTML = `<p style="color:#aaa;margin:10px 0;">No submissions yet for ${escapeHTML(label)}. Waiting for today's POTD...</p>`;
     } else {
       leaderboard.innerHTML = data.map((entry, index) => {
         const formattedTime = entry.lastTime.toLocaleString("en-IN", {
@@ -243,5 +255,19 @@ async function fetchLeaderboard() {
   }
 }
 
+if (monthDisplay) {
+  monthDisplay.textContent = getActiveWindow().label;
+}
+
 fetchLeaderboard();
 setInterval(fetchLeaderboard, REFRESH_INTERVAL_MS);
+
+// Refresh immediately when returning to the tab or reconnecting
+if (typeof document !== "undefined" && document.addEventListener) {
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") fetchLeaderboard();
+  });
+}
+if (typeof window !== "undefined" && window.addEventListener) {
+  window.addEventListener("online", fetchLeaderboard);
+}
