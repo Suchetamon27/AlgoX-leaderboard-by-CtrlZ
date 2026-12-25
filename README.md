@@ -28,4 +28,4 @@ It automatically fetches and updates rankings every 30 seconds without requiring
 ### 1️⃣ Prepare Google Sheet
 - Link your Google Form to a Sheet.
 - Go to: **File → Share → Publish to the web → CSV format**
-- Copy the public `.csv` link (something like):
+- Copy the public `.csv` link 
